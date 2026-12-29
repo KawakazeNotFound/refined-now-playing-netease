@@ -1,5 +1,3 @@
-import { findLast } from "lodash";
-
 export interface DynamicLyricWord {
 	time: number;
 	duration: number;
@@ -54,36 +52,83 @@ export const PURE_MUSIC_LYRIC_DATA = {
 };
 
 
-const simularityCache: Record<string, number> = {};
-function calcSimularity(a: string, b: string) {
-	if (typeof(a) === "undefined") a = "";
-	if (typeof(b) === "undefined") b = "";
-	const key = `${a}::${b}`;
-	if (simularityCache[key] !== undefined) {
-		return simularityCache[key];
+type Timed = { time: number };
+
+// First row after the playback clock, including all duplicate timestamps.
+export function upperBoundTime(rows: Timed[], time: number): number {
+	let lo = 0, hi = rows.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		if (rows[mid].time <= time) lo = mid + 1;
+		else hi = mid;
 	}
-	const m = a.length;
-	const n = b.length;
-	const d: number[][] = [];
-	for (let i = 0; i <= m; i++) {
-		d[i] = [];
-		d[i][0] = i;
-	}
-	for (let j = 0; j <= n; j++) {
-		d[0][j] = j;
-	}
-	for (let i = 1; i <= m; i++) {
-		for (let j = 1; j <= n; j++) {
-			if (a[i - 1] === b[j - 1]) {
-				d[i][j] = d[i - 1][j - 1];
-			} else {
-				d[i][j] = Math.min(d[i - 1][j - 1] + 1, d[i][j - 1] + 1, d[i - 1][j] + 1);
-			}
-		}
-	}
-	return d[m][n];
+	return lo;
 }
 
+function lowerBoundTime(rows: Timed[], time: number): number {
+	let lo = 0, hi = rows.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		if (rows[mid].time < time) lo = mid + 1;
+		else hi = mid;
+	}
+	return lo;
+}
+
+// The old linear scan chose the first row on ties, even for duplicate times.
+function nearestIndex(rows: Timed[], time: number): number {
+	const next = lowerBoundTime(rows, time);
+	if (next > 0 && (next === rows.length || time - rows[next - 1].time <= rows[next].time - time)) {
+		return lowerBoundTime(rows, rows[next - 1].time);
+	}
+	return next;
+}
+
+function createDistanceCalculator() {
+	const cache = new Map<string, Map<string, number>>();
+	let size = 0;
+	let prev = new Uint32Array(0), curr = new Uint32Array(0);
+	return (a = "", b = "") => {
+		if (a === b) return 0;
+		if (a.length < b.length) [a, b] = [b, a];
+		const hit = cache.get(a)?.get(b);
+		if (hit !== undefined) return hit;
+
+		// Trim equal ends, retaining the original UTF-16 edit distance.
+		let start = 0, m = a.length, n = b.length;
+		while (start < n && a.charCodeAt(start) === b.charCodeAt(start)) start++;
+		while (n > start && a.charCodeAt(m - 1) === b.charCodeAt(n - 1)) {
+			m--;
+			n--;
+		}
+		m -= start;
+		n -= start;
+		if (!n) return m;
+		if (prev.length <= n) {
+			prev = new Uint32Array(n + 1);
+			curr = new Uint32Array(n + 1);
+		}
+		for (let j = 0; j <= n; j++) prev[j] = j;
+		for (let i = 1; i <= m; i++) {
+			curr[0] = i;
+			const code = a.charCodeAt(start + i - 1);
+			for (let j = 1; j <= n; j++) {
+				curr[j] = code === b.charCodeAt(start + j - 1)
+					? prev[j - 1] : 1 + Math.min(prev[j - 1], curr[j - 1], prev[j]);
+			}
+			const tmp = prev;
+			prev = curr;
+			curr = tmp;
+		}
+		if (size < 8192) {
+			let row = cache.get(a);
+			if (!row) cache.set(a, row = new Map());
+			row.set(b, prev[n]);
+			size++;
+		}
+		return prev[n];
+	};
+}
 
 const isEnglishSentense = (str: string) => {
 	if (str.replace(/[\p{P}\p{S}]/gu, '').match(/^[\s\w\u00C0-\u024F]+$/u)) {
@@ -117,190 +162,76 @@ export function parseLyric(
 			...(v.unsynced ? { unsynced: true } : {}),
 		}));
 
-		parsePureLyric(translated).forEach((line) => {
-			const target = result.find((v) => v.time === line.time);
-			if (target) {
-				target.translatedLyric = line.lyric;
-			}
-		});
-
-		parsePureLyric(roman).forEach((line) => {
-			const target = result.find((v) => v.time === line.time);
-			if (target) {
-				target.romanLyric = line.lyric;
-			}
-		});
-
-		result.sort((a, b) => a.time - b.time);
-
-		// log("原始歌词解析", JSON.parse(JSON.stringify(result)));
+		const firstByTime = new Map<number, LyricLine>();
+		for (const row of result) {
+			if (!firstByTime.has(row.time)) firstByTime.set(row.time, row);
+		}
+		for (const line of parsePureLyric(translated)) {
+			const target = firstByTime.get(line.time);
+			if (target) target.translatedLyric = line.lyric;
+		}
+		for (const line of parsePureLyric(roman)) {
+			const target = firstByTime.get(line.time);
+			if (target) target.romanLyric = line.lyric;
+		}
 
 		const processed = processLyric(result);
-
-		// log("处理完成歌词解析", JSON.parse(JSON.stringify(processed)));
-
-		for (let i = 0; i < processed.length; i++) {
-			if (i < processed.length - 1) {
-				processed[i].duration = processed[i + 1].time - processed[i].time;
-			}
+		for (let i = 0; i + 1 < processed.length; i++) {
+			processed[i].duration = processed[i + 1].time - processed[i].time;
 		}
-
-		return processLyric(result);
+		return processed;
 	} else {
-		const processed = parsePureDynamicLyric(dynamic);
+		const timed = parsePureDynamicLyric(dynamic);
+		if (!timed.length) return parseLyric(original, translated, roman);
 
 		const originalLyrics = parsePureLyric(original);
-
-		const attachOriginalLyric = (lyric: LyricPureLine[]) => {
-			let attachMatchingMode = 'equal';
-
-			const lyricTimeSet = new Set(lyric.map((v) => v.time));
-			const originalLyricTimeSet = new Set(originalLyrics.map((v) => v.time));
-			const intersection = new Set([...lyricTimeSet].filter((v) => originalLyricTimeSet.has(v)));
-			if (intersection.size / lyricTimeSet.size < 0.1) {
-				attachMatchingMode = 'closest';
+		const originalTimes = new Set(originalLyrics.map(line => line.time));
+		const distance = createDistanceCalculator();
+		const attach = (rows: LyricPureLine[], field: "translatedLyric" | "romanLyric" | "rawLyric") => {
+			if (!rows.length) return;
+			const times = new Set(rows.map(row => row.time));
+			let matches = 0;
+			times.forEach(time => { if (originalTimes.has(time)) matches++; });
+			const closest = matches / times.size < 0.1;
+			for (const line of originalLyrics) {
+				// Equal mode used findLast with a strict, open +/-20ms window.
+				const index = closest ? nearestIndex(rows, line.time) : lowerBoundTime(rows, line.time + 20) - 1;
+				const target = rows[index];
+				if (!target || (!closest && Math.abs(target.time - line.time) >= 20)) continue;
+				target.originalLyric = (target.originalLyric ? target.originalLyric + " " : "") + line.lyric;
 			}
-
-			//console.log(JSON.parse(JSON.stringify(originalLyrics)), JSON.parse(JSON.stringify(lyric)));
-			originalLyrics.forEach((line) => {
-				//let target = findLast(lyric, (v) => v.time === line.time);
-				let target: LyricPureLine | null = null;
-				if (attachMatchingMode === 'equal') {
-					//target = findLast(lyric, (v) => v.time === line.time);
-					target = findLast(lyric, (v) => Math.abs(v.time - line.time) < 20)
-				} else {
-					lyric.forEach((v) => {
-						if (target) {
-							if (
-								Math.abs(target.time - line.time) > Math.abs(v.time - line.time)
-							) {
-								target = v;
-							}
-						} else {
-							target = v;
-						}
-					});
-				}
-					
-				//console.log(line, target);
-				/*if (!target) {
-					lyric.forEach((v) => {
-						if (target) {
-							if (
-								Math.abs(target.time - line.time) > Math.abs(v.time - line.time)
-							) {
-								target = v;
-							}
-						} else {
-							target = v;
-						}
-					});
-				}*/
-				if (target) {
-					target.originalLyric = target.originalLyric || "";
-					if (target.originalLyric.length > 0) {
-						target.originalLyric += " ";
-					}
-					target.originalLyric += line.lyric;
-				}
-			});
-			//console.log(JSON.parse(JSON.stringify(originalLyrics)), JSON.parse(JSON.stringify(lyric)));
-			return lyric;
-		}
-		const attachLyricToDynamic = (lyric: LyricPureLine[], field: string) => {
-			lyric.forEach((line, index) => {
-				let targetIndex = 0;
-				processed.forEach((v, index) => {
-					if (
-						Math.abs(processed[targetIndex].time - line.time) > Math.abs(v.time - line.time)
-					) {
-						targetIndex = index;
-					}
-				});
-				//console.log(line, index, targetIndex);
-				let sequence = [targetIndex];
-				for (let offset = 1; offset <= 5; offset++) {
-					if (targetIndex - offset >= 0) sequence.push(targetIndex - offset);
-					if (targetIndex + offset < processed.length) sequence.push(targetIndex + offset);
-				}/*
-				if (targetIndex - 1 >= 0) sequence.push(targetIndex - 1);
-				if (targetIndex + 1 < processed.length) sequence.push(targetIndex + 1);
-				if (targetIndex - 2 >= 0) sequence.push(targetIndex - 2);
-				if (targetIndex + 2 < processed.length) sequence.push(targetIndex + 2);*/
-
-				sequence = sequence.reverse();
-				
-				//console.log(sequence);
-
-				//let minSimilarity = 1000000000;
-				let minWeight = 1000000000;
-
-				for (let index of sequence) {
-					const v = processed[index];
-					const similarity = calcSimularity(line.originalLyric as string, v.originalLyric as string);
-					const weight = similarity * 1000 + (v[field] ? 1 : 0);
-					//console.log("similarity", similarity, line.originalLyric, v.originalLyric);
-					//console.log("weight", index, weight, line.originalLyric, v.originalLyric);
+			for (const line of rows) {
+				const center = nearestIndex(timed, line.time);
+				let best = center, minWeight = Infinity;
+				// Original reversed candidate order: +5, -5, ... +1, -1, 0.
+				for (let step = 10; step >= 0; step--) {
+					const delta = step % 2 === 0 ? step / 2 : -(step + 1) / 2;
+					const index = center + delta;
+					const candidate = timed[index];
+					if (!candidate) continue;
+					const weight = distance(line.originalLyric, candidate.originalLyric) * 1000 + (candidate[field] ? 1 : 0);
 					if (weight < minWeight) {
 						minWeight = weight;
-						targetIndex = index;
+						best = index;
 					}
 				}
-
-				//console.log(targetIndex);
-
-				const target = processed[targetIndex];
-
-				//console.log(targetIndex, target);
-				target[field] = target[field] || "";
-				if (target[field].length > 0) {
-					target[field] += " ";
-				}
-				target[field] += line.lyric;
-			});
-		}
-
-		const translatedParsed = attachOriginalLyric(parsePureLyric(translated));
-		const romanParsed = attachOriginalLyric(parsePureLyric(roman));
-		const rawParsed = attachOriginalLyric(parsePureLyric(original));
-
-		//console.log("translatedParsed", JSON.parse(JSON.stringify(translatedParsed)));
-
-		attachLyricToDynamic(translatedParsed, 'translatedLyric');
-		attachLyricToDynamic(romanParsed, 'romanLyric');
-		attachLyricToDynamic(rawParsed, 'rawLyric');
-
-
-		//console.log("processed", JSON.parse(JSON.stringify(processed)));
-
-		// 插入空行
-		for (let i = 0; i < processed.length; i++) {
-			const thisLine = processed[i];
-			const nextLine = processed[i + 1];
-			if (
-				thisLine &&
-				nextLine &&
-				thisLine.originalLyric.trim().length > 0 &&
-				nextLine.originalLyric.trim().length > 0 &&
-				thisLine.duration > 0
-			) {
-				const thisLineEndTime =
-					(thisLine?.dynamicLyricTime || thisLine.time) + thisLine.duration;
-				let nextLineStartTime = nextLine.time;
-				if (
-					nextLine.dynamicLyricTime &&
-					nextLineStartTime > nextLine.dynamicLyricTime
-				) {
-					nextLineStartTime = nextLine.dynamicLyricTime;
-				}
-				if (nextLineStartTime - thisLineEndTime >= 5000) {
-					processed.splice(i + 1, 0, {
-						time: thisLineEndTime,
-						originalLyric: "",
-						duration: nextLineStartTime - thisLineEndTime,
-					});
-				}
+				const target = timed[best];
+				target[field] = (target[field] ? target[field] + " " : "") + line.lyric;
 			}
+		};
+
+		attach(parsePureLyric(translated), "translatedLyric");
+		attach(parsePureLyric(roman), "romanLyric");
+		attach(originalLyrics.map(line => ({ ...line })), "rawLyric");
+
+		const processed: LyricLine[] = [];
+		for (let i = 0; i < timed.length; i++) {
+			const line = timed[i], next = timed[i + 1];
+			processed.push(line);
+			if (!next || !line.originalLyric.trim() || !next.originalLyric.trim() || !line.duration) continue;
+			const end = (line.dynamicLyricTime || line.time) + line.duration;
+			const gap = Math.min(next.time, next.dynamicLyricTime || next.time) - end;
+			if (gap >= 5000) processed.push({ time: end, originalLyric: "", duration: gap });
 		}
 
 		//同步原文空格到逐字

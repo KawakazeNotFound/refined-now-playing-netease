@@ -10,6 +10,9 @@
     box-sizing: border-box;
     margin-left: -25px;
 }
+.g-single.patched .g-singlec-ct .n-single .mn .lyric {
+	display: none !important;
+}
 .g-singlec[data-log*='"s_ctype":"voice"'] .lyric { // 在播客界面隐藏
 	display: none;
 }
@@ -83,7 +86,10 @@ body.rnp-lyric-animation-timing-lazy .rnp-lyrics:not(.scrolling){
 	position: absolute;
 	transform-origin: left center;
 	transition: transform 0.5s var(--lyric-timing-function), filter 0.5s ease, opacity 0.5s ease;
-	will-change: transform, filter, opacity;
+	visibility: hidden; // Layout reveals the viewport and its overscan rows.
+	&[offset='0'] {
+		will-change: transform, opacity;
+	}
 }
 body.original-lyric-bold {
 	.rnp-lyrics-line {
@@ -215,7 +221,7 @@ body.original-lyric-bold {
 
 
 body.rnp-karaoke-animation-float .rnp-lyrics-line {
-	.rnp-karaoke-word {
+	&[offset='0'] .rnp-karaoke-word {
 		will-change: opacity, transform;
 	}
 	$idle-opacity: 0.4;
@@ -259,7 +265,7 @@ body.rnp-karaoke-animation-slide .rnp-lyrics-line {
 	}
 	.rnp-karaoke-word {
 		opacity: 1 !important;
-		will-change: transform;
+		position: relative;
 		span:not(.rnp-karaoke-word-filler) {
 			opacity: 0.4;
 		}
@@ -269,7 +275,6 @@ body.rnp-karaoke-animation-slide .rnp-lyrics-line {
 			left: 0;
 			top: 0;
 			transform: none !important;
-			will-change: -webkit-mask-position-x;
 			$fade-width: 20;
 			-webkit-mask-image: linear-gradient(to right,
 				rgba(0, 0, 0, 1) #{100 / (200 + $fade-width) * 100%},
@@ -316,8 +321,8 @@ body.rnp-karaoke-animation-slide .rnp-lyrics-line {
 	}
 	.rnp-lyrics-line-karaoke.force-refresh > .rnp-karaoke-word {
 		transition: all 0s !important;
-		-webkit-mask-position-x: 100% !important;
 		.rnp-karaoke-word-filler {
+			-webkit-mask-position-x: 100% !important;
 			transition: all 0s !important;
 			transform: translateY(0) !important;
 		}
@@ -362,7 +367,7 @@ body.rnp-karaoke-animation-slide .rnp-lyrics-line {
 	position: absolute;
 	transform-origin: left center;
 	transition: transform 0.5s var(--lyric-timing-function), opacity 0.5s ease, filter 0.5s ease;
-	will-change: transform, filter;
+	visibility: hidden;
     max-width: 100%;
 	&:hover {
 		filter: none !important;
@@ -425,7 +430,13 @@ body.rnp-lyric-contributors-hide .rnp-lyrics {
 		background-color: var(--rnp-accent-color-contrast);
 		opacity: .15;
 		border-radius: 100px;
-		transition-property: top, opacity;
+		top: 0;
+		transition-property: transform, opacity;
+		&.dragging {
+			transition-duration: .2s;
+			transition-timing-function: ease-out;
+			will-change: transform;
+		}
 		transition-timing-function: ease;
 		transition-duration: .5s, .25s;
 		&:hover, &.dragging {
