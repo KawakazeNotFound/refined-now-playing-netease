@@ -24,7 +24,6 @@
 		background-position: center;
 		background-repeat: no-repeat;
 		background-size: cover;
-		will-change: background-image;
 		&::before { // dim layer
 			content: "";
 			position: absolute;
@@ -46,7 +45,17 @@
 	
 
 	.rnp-background-gradient {
+		overflow: hidden;
+		background-image: var(--rnp-gradient);
 		background-size: 400% 400%;
+		canvas {
+			display: none;
+			position: absolute;
+			left: 0;
+			top: 0;
+			height: 1px;
+			transform-origin: 0 0;
+		}
 		background-position: 50% 50%;
 		&::before {
 			content: "";
@@ -54,6 +63,7 @@
 			width: 100%;
 			height: 100%;
 			background: var(--rnp-accent-color-overlay);
+			z-index: 1;
 			opacity: var(--bg-dim-for-gradient-bg, 0.45);
 			pointer-events: none;
 		}
@@ -75,9 +85,19 @@
 			top: calc(50% - 50vh);
 			left: calc(50% - 50vw);
 			position: relative;
-			filter: saturate(1.5) brightness(0.8) url(#fluid-filter);
+			filter: saturate(1.5) brightness(0.8) var(--rnp-fluid-filter);
 			canvas {
 				position: absolute;
+				width: var(--fluid-size, 70.7vmax);
+				height: var(--fluid-size, 70.7vmax);
+				left: calc(var(--fluid-half-width, 50vw) - var(--fluid-size, 70.7vmax) * .85);
+				top: calc(var(--fluid-half-height, 50vh) - var(--fluid-size, 70.7vmax) * .85);
+				&:nth-child(even) {
+					left: calc(var(--fluid-half-width, 50vw) - var(--fluid-size, 70.7vmax) * .15);
+				}
+				&:nth-child(n+3) {
+					top: calc(var(--fluid-half-height, 50vh) - var(--fluid-size, 70.7vmax) * .15);
+				}
 				animation: fluid-block-rotate 60s linear infinite;
 				animation-play-state: running;
 				opacity: 1;
@@ -148,7 +168,9 @@
 			left: 0;
 			top: 0;
 			z-index: 1;
-			backdrop-filter: blur(var(--bg-blur-for-none-bg-mask, 0px));
+			body.rnp-none-mask-blur & {
+				backdrop-filter: blur(var(--bg-blur-for-none-bg-mask));
+			}
 		}
 		&::before {
 			content: "";
@@ -164,32 +186,43 @@
 }
 
 
-body.gradient-bg-dynamic .rnp-bg .rnp-background-gradient {
-	animation: bg-gradient-animation 120s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+body.mq-playing.rnp-bg-none {
+	.g-single { background: transparent !important; }
+	.g-sd, .g-mn { opacity: 0; }
 }
 
+body.static-fluid .rnp-bg .rnp-background-fluid-rect {
+	animation-delay: var(--fluid-container-delay, 0s);
+	&, canvas { animation-play-state: paused; }
+	canvas[canvasID] { animation-delay: var(--fluid-block-delay, 0s); }
+}
+
+body.gradient-bg-dynamic .rnp-bg .rnp-background-gradient.rnp-gradient-ready {
+	background-image: none;
+	canvas {
+		display: block;
+		animation: bg-gradient-animation 120s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+	}
+}
+
+// Projection of the original 400% background onto its -45deg gradient axis.
 @keyframes bg-gradient-animation {
-	0% {
-		background-position: 0% 0%
+	0%, 100% {
+		transform: rotate(45deg) translate(0px, var(--rnp-stripe-start)) scaleY(var(--rnp-stripe-scale));
 	}
 	25% {
-		background-position: 100% 0%
+		transform: rotate(45deg) translate(var(--rnp-gradient-x), var(--rnp-stripe-start)) scaleY(var(--rnp-stripe-scale));
 	}
 	50% {
-		background-position: 100% 100%
+		transform: rotate(45deg) translate(calc(var(--rnp-gradient-x) + var(--rnp-gradient-y)), var(--rnp-stripe-start)) scaleY(var(--rnp-stripe-scale));
 	}
 	75% {
-		background-position: 0% 100%
-	}
-	100% {
-		background-position: 0% 0%
+		transform: rotate(45deg) translate(var(--rnp-gradient-y), var(--rnp-stripe-start)) scaleY(var(--rnp-stripe-scale));
 	}
 }
-
-
 
 body.rnp-light, body.rnp-auto.rnp-system-light {
 	.rnp-background-fluid-rect {
-		filter: saturate(1.5) brightness(1.08) url(#fluid-filter) !important;
+		filter: saturate(1.5) brightness(1.08) var(--rnp-fluid-filter) !important;
 	}
 }

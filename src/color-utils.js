@@ -112,64 +112,57 @@ export const calcColorDifference = (color1, color2) => {
 	return Math.sqrt(deltaL * deltaL + deltaA * deltaA + deltaB * deltaB);
 }
 
-export const getGradientFromPalette = (palette) => {
-	palette = palette.sort((a, b) => {
-		return calcLuminance(a) - calcLuminance(b);
-	});
-	palette = palette.slice(palette.length / 2 - 4, palette.length / 2 + 4);
-	palette = palette.sort((a, b) => {
-		return rgb2Hsl(b)[1] - rgb2Hsl(a)[1];
-	});
-	palette = palette.slice(0, 6);
+// Shared LRU holds only derived color data, never images, canvases or DOM nodes.
+const coverColors = new Map();
+export const colorsForCover = (url) => {
+	const entry = coverColors.get(url) ?? {};
+	coverColors.delete(url);
+	coverColors.set(url, entry);
+	if (coverColors.size > 24) coverColors.delete(coverColors.keys().next().value);
+	return entry;
+};
 
-	let differences = new Array(6);
-	for(let i = 0; i < differences.length; i++){
-		differences[i] = new Array(6).fill(0);
-	}
-	for (let i = 0; i < palette.length; i++) {
-		for (let j = i + 1; j < palette.length; j++) {
-			differences[i][j] = calcColorDifference(palette[i], palette[j]);
-			differences[j][i] = differences[i][j];
-		}
-	}
+export const getGradientStops = (palette) => {
+	const ranked = (palette || []).map(rgb => ({
+		rgb, luminance: calcLuminance(rgb), saturation: rgb2Hsl(rgb)[1]
+	})).sort((a, b) => a.luminance - b.luminance);
+	const mid = ranked.length / 2;
+	const colors = ranked.slice(Math.max(0, mid - 4), mid + 4)
+		.sort((a, b) => b.saturation - a.saturation)
+		.slice(0, 6).map(color => color.rgb);
+	if (!colors.length) return ['#666', '#fff'];
+	if (colors.length === 1) colors.push(colors[0]);
 
-	let used = new Array(6).fill(false);
-	let min = 10000000, ansSeq = [];
-	const dfs = (depth, seq = [], currentMax = -1) => {
-		if (depth === 6) {
-			if (currentMax < min) {
-				min = currentMax;
-				ansSeq = seq;
-			}
+	const lab = colors.map(rgb2Lab);
+	const n = colors.length;
+	const distances = lab.map(([l, a, b]) => lab.map(([x, y, z]) =>
+		Math.sqrt((l - x) ** 2 + (a - y) ** 2 + (b - z) ** 2)));
+	const path = new Array(n);
+	let best, minimum = Infinity;
+	// Same lexicographic traversal and tie breaking as the original minimax search.
+	const visit = (depth, used, maximum) => {
+		if (maximum >= minimum) return;
+		if (depth === n) {
+			minimum = maximum;
+			best = path.slice();
 			return;
 		}
-		for (let i = 0; i < 6; i++) {
-			if (used[i]) continue;
-			used[i] = true;
-			dfs(depth + 1, seq.concat(i), Math.max(currentMax, differences[seq[depth - 1]][i]));
-			used[i] = false;
+		for (let i = 0; i < n; i++) {
+			if (used & (1 << i)) continue;
+			path[depth] = i;
+			visit(depth + 1, used | (1 << i),
+				depth ? Math.max(maximum, distances[path[depth - 1]][i]) : 0);
 		}
-	}
-	for (let i = 0; i < 6; i++) {
-		used[i] = true;
-		dfs(1, [i]);
-		used[i] = false;
-	}
+	};
+	visit(0, 0, 0);
+	// The existing gradient applies the permutation twice. Keep that visual order.
+	return best.map(i => `rgb(${colors[best[i]].join(', ')})`);
+};
 
-	let colors = [];
-	for (let i of ansSeq) {
-		colors.push(palette[ansSeq[i]]);
-	}
-	let ans = 'linear-gradient(-45deg,';
-	for (let i = 0; i < colors.length; i++) {
-		ans += `rgb(${colors[i][0]}, ${colors[i][1]}, ${colors[i][2]})`;
-		if (i !== colors.length - 1) {
-			ans += ',';
-		}
-	}
-	ans += ')';
-	return ans;
-}
+export const getGradientFromPalette = (palette, stops = getGradientStops(palette)) => {
+	return `linear-gradient(-45deg,${stops.join(',')})`;
+};
+
 export const argb2Rgb = (x) => {
 	// const a = (x >> 24) & 0xff;
 	const r = (x >> 16) & 0xff;
