@@ -3,32 +3,28 @@ import changeLog from './whats-new.json';
 
 import { compareVersions } from 'compare-versions';
 
-const useState = React.useState;
-const useEffect = React.useEffect;
 const useRef = React.useRef;
 
 
 function WhatsNew(props) {
 	const modelRef = useRef(null);
+	const closing = useRef(false);
 
 	return (
-		<div class="rnp-whats-new" ref={modelRef}>
-			<div class="rnp-whats-new-title">
+		<div className="rnp-whats-new" ref={modelRef}>
+			<div className="rnp-whats-new-title">
 				<h2>What's New</h2>
 				<h3>Refined Now Playing</h3>
 			</div>
-			<div class="rnp-whats-new-content">
+			<div className="rnp-whats-new-content">
 				{
-					changeLog
-						.filter(version => compareVersions(version.version, props.lastVersion) > 0)
-						.sort((a, b) => compareVersions(b.version, a.version))
-						.map((version) => (
-						<div class="rnp-whats-new-version">
+					props.versions.map((version) => (
+						<div className="rnp-whats-new-version" key={version.version}>
 							<h3>{version.version}</h3>
 							<ul>
 								{
-									version.changes.map((change) => (
-										<li class={`${change[2] ? 'major' : ''}`}>
+									version.changes.map((change, index) => (
+										<li key={index} className={`${change[2] ? 'major' : ''}`}>
 											{
 												(() => {
 													switch (change[0]) {
@@ -54,9 +50,12 @@ function WhatsNew(props) {
 					))
 				}
 			</div>
-			<div class="rnp-whats-new-buttons">
-				<button class="rnp-whats-new-button" onClick={() => {
+			<div className="rnp-whats-new-buttons">
+				<button className="rnp-whats-new-button" onClick={() => {
+					if (closing.current) return;
+					closing.current = true;
 					const mask = modelRef.current.parentElement;
+					mask.classList.add('closing');
 					const model = modelRef.current;
 					model.animate([
 						{ opacity: 1, transform: 'translateY(0)' },
@@ -65,13 +64,15 @@ function WhatsNew(props) {
 						duration: 300,
 						easing: 'ease'
 					});
-					mask.animate([
+					const fade = mask.animate([
 						{ opacity: 1 },
 						{ opacity: 0 }
 					], {
 						duration: 300,
 						easing: 'ease'
-					}).onfinish = () => {
+					});
+					fade.onfinish = fade.oncancel = () => {
+						ReactDOM.unmountComponentAtNode(mask);
 						mask.remove();
 					};
 				}}>关闭</button>
@@ -82,16 +83,17 @@ function WhatsNew(props) {
 
 
 export function whatsNew(force = false) {
-	let lastVersion = localStorage.getItem("refined-now-playing-last-version") ?? "0.0.0";
-	const currentVersion = loadedPlugins.RefinedNowPlaying.manifest.version;
-	if (compareVersions(lastVersion, currentVersion) >= 0 && !force) return;
-	localStorage.setItem("refined-now-playing-last-version", currentVersion);
-	if (changeLog.filter(version => compareVersions(version.version, lastVersion) > 0).length === 0 && !force) return;
-	const whatsNew = document.createElement("div");
-	whatsNew.id = "refined-now-playing-whats-new";
-	document.body.appendChild(whatsNew);
-	if (force) {
-		lastVersion = "0.0.0";
-	}
-	ReactDOM.render(<WhatsNew lastVersion={lastVersion}/>, whatsNew);
+	const id = 'refined-now-playing-whats-new';
+	if (document.getElementById(id)) return;
+	const previous = localStorage.getItem('refined-now-playing-last-version') ?? '0.0.0';
+	const current = loadedPlugins.RefinedNowPlaying.manifest.version;
+	if (!force && compareVersions(previous, current) >= 0) return;
+	localStorage.setItem('refined-now-playing-last-version', current);
+	const versions = changeLog.filter(item => compareVersions(item.version, force ? '0.0.0' : previous) > 0)
+		.sort((a, b) => compareVersions(b.version, a.version));
+	if (!versions.length && !force) return;
+	const root = document.createElement('div');
+	root.id = id;
+	document.body.appendChild(root);
+	ReactDOM.render(<WhatsNew versions={versions} />, root);
 }

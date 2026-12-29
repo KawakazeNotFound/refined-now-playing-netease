@@ -48,6 +48,12 @@
 		}
 	}
 }
-.MuiAutocomplete-root * , .MuiAutocomplete-popper *{
+.rnp-font-placeholder {
+	box-sizing: border-box;
+	width: 100%;
+	height: 56px;
+	margin-bottom: 20px;
+}
+.rnp-custom-font-section .MuiAutocomplete-root *, .rnp-font-list * {
     font-family: inherit !important;
 }

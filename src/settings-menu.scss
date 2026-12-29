@@ -4,7 +4,7 @@
 	flex-direction: row;
 	align-items: center;
 	margin-bottom: 20px;
-	transition: all .3s ease;
+	transition: opacity .3s ease, height .3s ease, margin-bottom .3s ease, padding-bottom .3s ease;
 	height: var(--estimated-height, unset);
 	input[type=checkbox] {
 		cursor: pointer;
@@ -19,7 +19,7 @@
 		margin: 0;
 		position: relative;
 		width: 30px;
-		transition: all 100ms ease-out;
+		transition: background-color 100ms ease-out;
 		&::before {
 			bottom: -6px;
 			content: "";
@@ -37,7 +37,7 @@
 			position: absolute;
 			top: 3px;
 			width: 14px;
-			transition: all 100ms ease-out;
+			transition: transform 100ms ease-out;
 		}
 		&:hover {
 			background-color: #c9cbcd33;
@@ -47,7 +47,7 @@
 			background-color: var(--rnp-accent-color);
 			&::after {
 				background-color: #fff;
-				left: 13px;
+				transform: translateX(10px);
 			}
 			&:hover {
 				background-color: var(--rnp-accent-color);
@@ -87,7 +87,7 @@
 	padding-bottom: 4px;
 	//height: 38px;
 	overflow: hidden;
-	transition: all .3s ease;
+	transition: opacity .3s ease, height .3s ease, margin-bottom .3s ease, padding-bottom .3s ease;
 }
 .rnp-slider-label {
 	margin-bottom: 12px;
@@ -109,7 +109,7 @@
 	background: #fff;
 	cursor: pointer;
 	border-radius: 10px;
-	transition: all .2s ease;
+	transition: width .2s ease, height .2s ease;
 }
 .rnp-slider::-webkit-slider-thumb:hover {
 	-webkit-appearance: none;
@@ -149,7 +149,7 @@
 }
 .rnp-slider-tick {
 	font-size: 14px;
-	transition: all .3s ease;
+	transition: opacity .3s ease, color .3s ease;
 	opacity: 0.5;
 }
 .rnp-slider-note {
@@ -270,8 +270,9 @@
 	backdrop-filter: blur(30px);
 	background: #0000002f;
 	border-radius: 10px;
-	transition: all .3s ease;
+	transition: transform .3s ease, opacity .3s ease, visibility 0s linear .3s;
 	transform: translateY(-10px);
+	visibility: hidden;
 	opacity: 0;
 	pointer-events: none;
 	display: flex;
@@ -349,6 +350,8 @@ body:not(.rnp-idle) .rnp-settings {
 	opacity: .7;
 }
 .rnp-settings:checked + .rnp-settings-menu {
+	visibility: visible;
+	transition-delay: 0s;
 	pointer-events: all;
 	opacity: 1;
 	transform: none;

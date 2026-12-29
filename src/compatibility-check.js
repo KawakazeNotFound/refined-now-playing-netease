@@ -5,87 +5,90 @@ const useState = React.useState;
 const useEffect = React.useEffect;
 const useRef = React.useRef;
 
-function Wizard(props) {
-	const [isNCMOutdated, setIsNCMOutdated] = useState(false);
-	const [isBetterNCMOutdated, setIsBetterNCMOutdated] = useState(false);
-	const [isGPUDisabled, setIsGPUDisabled] = useState(false);
-	const [isHijackDisabled, setIsHijackDisabled] = useState(false);
+function mountOnce(id, Component) {
+	if (document.getElementById(id)) return;
+	const root = document.createElement('div');
+	root.id = id;
+	document.body.appendChild(root);
+	let closed = false;
+	const close = () => {
+		if (closed) return;
+		closed = true;
+		ReactDOM.unmountComponentAtNode(root);
+		root.remove();
+	};
+	ReactDOM.render(<Component close={close} />, root);
+}
 
-	useEffect(async () => {
-		try {
-			if (compareVersions(betterncm.ncm.getNCMVersion(), "2.10.6") < 0) {
-				setIsNCMOutdated(true);
-			}
-		} catch (e) {
-		}
+function Wizard({ close }) {
+	const [result, setResult] = useState(null);
+	const mounted = useRef(false);
+	React.useLayoutEffect(() => {
+		mounted.current = true;
+		return () => { mounted.current = false; };
 	}, []);
-
-	useEffect(async () => {
-		try {
-			if (
-				typeof(betterncm_native) == "undefined" ||
-				typeof(betterncm.app.writeConfig) == "undefined" ||
-				typeof(betterncm.app.readConfig) == "undefined" ||
-				typeof(betterncm_native.app.reloadIgnoreCache) == "undefined"
-			) {
-				setIsBetterNCMOutdated(true);
-			}
-		} catch (e) {
-			setIsBetterNCMOutdated(true);
-		}
-	}, []);
-
-	useEffect(async () => {
-		if (typeof(betterncm.app.readConfig) == "undefined") return;
-		try {
-			if (
-				await betterncm.app.readConfig("cc.microblock.betterncm.remove-disable-gpu") != "true" &&
-				await new Promise((resolve, reject) => {
-					channel.call(
-						"app.getLocalConfig", 
-						(GpuAccelerationEnabled) => {
-							if (!~~GpuAccelerationEnabled) {
-								resolve(true);
-							} else {
-								resolve(false);
-							}
-						}, 
-						["setting", "hardware-acceleration"]
-					);
-				})
-
-			) {
-				setIsGPUDisabled(true);
-			}
-		} catch (e) {
-		}
-	}, []);
-
-	useEffect(async () => {
-		if (typeof(betterncm.app.readConfig) == "undefined") return;
-		try {
-			if (await betterncm.app.readConfig("cc.microblock.betterncm.cpp_side_inject_feature_disabled") == "true")
-				setIsHijackDisabled(true);
-		} catch (e) {
-		}
-	}, []);
-
 	useEffect(() => {
-		if (isNCMOutdated || isBetterNCMOutdated || isGPUDisabled || isHijackDisabled) {
-			return;
-		}
-		localStorage.setItem("refined-now-playing-wizard-done", "true");
-	}, [isNCMOutdated, isBetterNCMOutdated, isGPUDisabled, isHijackDisabled]);
-	
+		let cancelled = false;
+		const run = async () => {
+			const checks = {};
+			try {
+				checks.isNCMOutdated = compareVersions(betterncm.ncm.getNCMVersion(), '2.10.6') < 0;
+			} catch {
+				checks.incomplete = true;
+			}
+			checks.isBetterNCMOutdated = typeof betterncm_native === 'undefined' ||
+				!betterncm.app.writeConfig || !betterncm.app.readConfig || !betterncm_native.app?.reloadIgnoreCache;
+			if (!betterncm.app.readConfig) checks.incomplete = true;
+			if (betterncm.app.readConfig) {
+				const [gpu, hijack] = await Promise.allSettled([
+					betterncm.app.readConfig('cc.microblock.betterncm.remove-disable-gpu'),
+					betterncm.app.readConfig('cc.microblock.betterncm.cpp_side_inject_feature_disabled')
+				]);
+				if (cancelled) return;
+				checks.incomplete ||= gpu.status === 'rejected' || hijack.status === 'rejected';
+				if (hijack.status === 'fulfilled') checks.isHijackDisabled = hijack.value === 'true';
+				if (gpu.status === 'fulfilled' && gpu.value === 'true') checks.isGPUDisabled = false;
+				if (gpu.status === 'fulfilled' && gpu.value !== 'true') {
+					checks.isGPUDisabled = await new Promise(resolve => {
+						channel.call('app.getLocalConfig', enabled => resolve(!Number(enabled)), ['setting', 'hardware-acceleration']);
+					});
+				}
+			}
+			return checks;
+		};
+		const finish = checks => {
+			if (cancelled || !mounted.current) return;
+			cancelled = true;
+			clearTimeout(timer);
+			if (!Object.values(checks).some(Boolean)) {
+				localStorage.setItem('refined-now-playing-wizard-done', 'true');
+			}
+			setResult(checks);
+		};
+		const timer = setTimeout(() => finish({ incomplete: true }), 8000);
+		run().then(finish, () => finish({ incomplete: true }));
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	}, []);
 
+	if (!result) return (
+		<div className="rnp-compatibility-check" aria-busy="true">
+			<p role="status">正在检查兼容性…</p>
+			<button onClick={close}>跳过</button>
+		</div>
+	);
+	const { isNCMOutdated, isBetterNCMOutdated, isGPUDisabled, isHijackDisabled, incomplete } = result;
+	const needsAttention = Object.values(result).some(Boolean);
 
 	return (
-		<div class="rnp-compatibility-check">
-			<div class="rnp-compatibility-check__title">
+		<div className="rnp-compatibility-check">
+			<div className="rnp-compatibility-check__title">
 				<h2>兼容性检查</h2>
 				<h3>Refined Now Playing</h3>
 			</div>
-			<div class="rnp-compatibility-check__content">
+			<div className="rnp-compatibility-check__content">
 				<p>欢迎使用 Refined Now Playing。</p>
 				<p>在开始之前，请依照本提示检查和更正兼容性问题，否则可能会遇到渲染错误、性能降低、功能失效等问题。</p>
 				{isNCMOutdated && 
@@ -109,35 +112,35 @@ function Wizard(props) {
 				<h1>GPU 加速</h1>
 				<p>如果 GPU 加速被禁用，可能会导致：卡顿、模糊背景渲染错误、帧数低、CPU 占用高等问题。</p>
 				{
-					isGPUDisabled ? (
+					incomplete && isGPUDisabled == null ? <p>未能读取 GPU 状态。</p> : isGPUDisabled ? (
 						<p className="warning">检测到您的 GPU 加速已被禁用，可能会导致 Refined Now Playing 无法正常工作。请启用 GPU 加速。</p>
 					) : (
 						<p className="pass">未检测到您的 GPU 加速被禁用。但如果仍旧出现以上问题，请尝试使用以下的按钮启用 GPU 加速。</p>
 					)
 				}
-				<Button text="启用 GPU 加速" disabledAfterDone={true} onClick={async () => {
+				<Button text="启用 GPU 加速" disabled={isGPUDisabled == null || isBetterNCMOutdated} disabledAfterDone={true} onClick={async () => {
 					await betterncm.app.writeConfig("cc.microblock.betterncm.remove-disable-gpu", "true");
 					await betterncm_native.app.restart();
 				}} clickedText="已启用 GPU 加速" />
 				<h1>Hijack JS 注入</h1>
 				<p>如果 Hijack JS 注入被禁用，会导致无法正常显示歌词。</p>
 				{
-					isHijackDisabled ? (
+					incomplete && isHijackDisabled == null ? <p>未能读取注入状态。</p> : isHijackDisabled ? (
 						<p className="warning">检测到您的 Hijack JS 注入已被禁用。请启用 Hijack JS 注入。</p>
 					) : (
 						<p className="pass">Hijack JS 注入未被禁用。但如果仍旧无法显示歌词，请点击以下 "清空 Hijack 缓存按钮"。</p>
 					)
 				}
 				{
-					<Button text="启用 Hijack JS 注入" disabledAfterDone={true} disabled={!isHijackDisabled} onClick={async () => {
+					<Button text="启用 Hijack JS 注入" disabledAfterDone={true} disabled={!isHijackDisabled || isBetterNCMOutdated} onClick={async () => {
 						await betterncm.app.writeConfig("cc.microblock.betterncm.cpp_side_inject_feature_disabled", "false");
-						setIsHijackDisabled(false);
+						if (mounted.current) setResult(prev => ({ ...prev, isHijackDisabled: false }));
 						betterncm_native.app.reloadIgnoreCache();
 					}} clickedText="已启用 Hijack JS 注入" />
 				}
 				{
-					!isHijackDisabled && (
-						<Button text="清空 Hijack 缓存" disabledAfterDone={true} onClick={async () => {
+					isHijackDisabled === false && (
+						<Button text="清空 Hijack 缓存" disabled={isBetterNCMOutdated} disabledAfterDone={true} onClick={async () => {
 							betterncm_native.app.reloadIgnoreCache();
 						}}/>
 					)
@@ -159,8 +162,9 @@ function Wizard(props) {
 					</>
 				}
 				<h1>完成</h1>
+				{incomplete && <p className="warning">部分检查未完成，请稍后从插件设置重新打开检查。</p>}
 				{
-					isNCMOutdated || isBetterNCMOutdated || isGPUDisabled || isHijackDisabled ? (
+					needsAttention ? (
 						<>
 							<p className="warning">请先完成上述检查步骤，然后点击完成。</p>
 							<p>您也可以选择跳过。如果出现问题需要修复，可以在插件设置中调出此页面。</p>
@@ -179,19 +183,19 @@ function Wizard(props) {
 						localStorage.setItem("refined-now-playing-wizard-done", "true");
 						betterncm_native.app.reloadIgnoreCache();
 					}}
-					disabled={isNCMOutdated || isBetterNCMOutdated || isGPUDisabled || isHijackDisabled}
+					disabled={needsAttention}
 				>
 					完成并不再提示
 				</button>
 				{
-					(isNCMOutdated || isBetterNCMOutdated || isGPUDisabled || isHijackDisabled) && 
+					needsAttention &&
 					<>
 						<Button text="跳过" disabledAfterDone={true} onClick={() => {
-							document.querySelector("#refined-now-playing-wizard").remove();
+							close();
 						}}/>
 						<Button text="跳过并不再提示" disabledAfterDone={true} onClick={() => {
 							localStorage.setItem("refined-now-playing-wizard-done", "true");
-							document.querySelector("#refined-now-playing-wizard").remove();
+							close();
 						}}/>
 					</>
 				}
@@ -203,45 +207,41 @@ function Wizard(props) {
 function Button(props) {
 	const [clicked, setClicked] = useState(false);
 	const [disabled, setDisabled] = useState(false);
+	const busy = useRef(false);
+	const mounted = useRef(false);
+	React.useLayoutEffect(() => {
+		mounted.current = true;
+		return () => { mounted.current = false; };
+	}, []);
+	const run = async () => {
+		if (busy.current || props.disabled) return;
+		busy.current = true;
+		setDisabled(true);
+		try {
+			await props.onClick();
+			if (mounted.current) setClicked(true);
+			if (props.disabledAfterDone ?? true) return;
+		} catch (error) {
+			console.error('[RNP] Compatibility action failed', error);
+		}
+		busy.current = false;
+		if (mounted.current) setDisabled(false);
+	};
 	return (
-		<button
-			class="action-button"
-			disabled={disabled || props.disabled}
-			onClick={async () => {
-				if (disabled) return;
-				setDisabled(true);
-				props.onClick();
-				setClicked(true);
-				if (!(props.disabledAfterDone ?? true)) {
-					setDisabled(false);
-				}
-
-			}}
-		>
-			{ clicked ? (props.clickedText ?? props.text) : props.text }
+		<button className="action-button" disabled={disabled || props.disabled} onClick={run}>
+			{clicked ? (props.clickedText ?? props.text) : props.text}
 		</button>
-	)
+	);
 }
 
 export function compatibilityWizard(force = false) {
-	if (force) {
-		localStorage.removeItem("refined-now-playing-wizard-done");
-	}
-	const wizardDone = localStorage.getItem("refined-now-playing-wizard-done");
-	if (wizardDone) return;
-	const wizard = document.createElement("div");
-	wizard.id = "refined-now-playing-wizard";
-	document.body.appendChild(wizard);
-	ReactDOM.render(<Wizard />, wizard);
+	const id = 'refined-now-playing-wizard';
+	if (document.getElementById(id)) return;
+	if (force) localStorage.removeItem('refined-now-playing-wizard-done');
+	if (!localStorage.getItem('refined-now-playing-wizard-done')) mountOnce(id, Wizard);
 }
 
-function HijackFailureNotice() {
-	const [clicked, setClicked] = useState(false);
-
-	if (clicked) {
-		return null;
-	}
-
+function HijackFailureNotice({ close }) {
 	return (
 		<div className="hijack-failure-notice">
 			<div className='info'>
@@ -249,22 +249,23 @@ function HijackFailureNotice() {
 				<div>Refined Now Playing 无法正常工作，可能导致歌词无法显示。<strong>请重启网易云以修复此问题。</strong></div>
 			</div>
 			<div className="action">
-				<button onClick={() => {
-					setClicked(true);
-				}}>×</button>
+				<button onClick={close}>×</button>
 			</div>
 		</div>
 	);
 }
 
-
-export async function hijackFailureNoticeCheck() {
-	if ((await betterncm.app.getSucceededHijacks()).filter(x => x.includes('RefinedNowPlaying')).length > 0) {
-		return;
+let noticeCheck;
+export function hijackFailureNoticeCheck() {
+	const id = 'refined-now-playing-hijack-failure-notice';
+	if (document.getElementById(id)) return Promise.resolve();
+	if (!noticeCheck) {
+		noticeCheck = Promise.resolve().then(() => betterncm.app.getSucceededHijacks())
+			.then(items => {
+				if (!items.some(item => item.includes('RefinedNowPlaying'))) mountOnce(id, HijackFailureNotice);
+			})
+			.catch(error => console.warn('[RNP] Unable to check injection status', error))
+			.finally(() => { noticeCheck = null; });
 	}
-
-	const notice = document.createElement("div");
-	notice.id = "refined-now-playing-hijack-failure-notice";
-	document.body.appendChild(notice);
-	ReactDOM.render(<HijackFailureNotice />, notice);
+	return noticeCheck;
 }

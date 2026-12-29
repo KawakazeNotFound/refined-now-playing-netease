@@ -10,7 +10,8 @@
 	max-width: calc(100vw - 600px);
 	opacity: 0;
 	pointer-events: none;
-	transition: opacity .3s ease;
+	visibility: hidden;
+	transition: opacity .3s ease, visibility 0s linear .3s;
 	color: var(--rnp-accent-color-shade-2);
 	.album img {
 		height: 46px;
@@ -71,6 +72,8 @@ body.lyric-only {
 	}
 	&:not(.rnp-idle), &:not(.auto-hide-mini-song-info) {
 		.rnp-mini-song-info {
+			visibility: visible;
+			transition-delay: 0s;
 			opacity: 1;
 		}
 	}

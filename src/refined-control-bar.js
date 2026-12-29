@@ -1,16 +1,6 @@
-// code from material you theme
-
 import './refined-control-bar.scss';
-import { waitForElement, getSetting, setSetting } from './utils.js';
+import { watchElement, getSetting, setSetting } from './utils.js';
 
-const injectHTML = (type, html, parent, fun = (dom) => {}) => {
-	const dom = document.createElement(type);
-	dom.innerHTML = html;
-	fun.call(this, dom);
-
-	parent.appendChild(dom);
-	return dom;
-}
 const addPrefixZero = (num, len) => {
 	num = num.toString();
 	while (num.length < len) {
@@ -31,70 +21,127 @@ const secondsToTime = (seconds) => {
 	const s = Math.floor(seconds % 60);
 	return `${m}:${addPrefixZero(s, 2)}`;
 }
-const updateTimeIndicator = () => {
-	const passed = document.querySelector('#rnp-time-passed');
-	const rest = document.querySelector('#rnp-time-rest');
 
-	const passedTime = timeToSeconds(document.querySelector('time.now').innerText);
-	const totalTime = timeToSeconds(document.querySelector('time.all').innerText);
-	const remainTime = totalTime - passedTime;
+function mountIndicator(player) {
+	const existing = player.querySelector('#rnp-time-indicator');
+	if (existing) return () => {};
+	const indicator = document.createElement('div');
+	indicator.id = 'rnp-time-indicator';
+	indicator.style.cssText = 'opacity: 0; pointer-events: none;';
+	indicator.innerHTML = '<span id="rnp-time-passed">0:00</span> / <span id="rnp-time-rest">0:00</span>';
+	const passed = indicator.firstElementChild, rest = indicator.lastElementChild;
+	player.appendChild(indicator);
+	window.rnpTimeIndicator = getSetting('time-indicator', 'remain');
 
-	passed.innerText = secondsToTime(passedTime);
-	rest.innerText = window.rnpTimeIndicator == 'remain' ? '-' + secondsToTime(remainTime) : secondsToTime(totalTime);
-}
-const updateTimeIndicatorPosition = () => {
-	const selectorList = ['.brt', '.speed', '.audioEffect', '.spk'];
-	let leftestButton;
-	for (const selector of selectorList) {
-		leftestButton = document.querySelector('.m-player ' + selector);
-		if (!leftestButton) {
-			continue;
+	let now, all, buttons = [], totalText, totalSeconds = 0;
+	let frame = null, positionDirty = true, totalDirty = true, active = false;
+	const schedule = () => {
+		if (active && frame === null) frame = requestAnimationFrame(flush);
+	};
+	const reposition = () => {
+		positionDirty = true;
+		schedule();
+	};
+	const flush = () => {
+		frame = null;
+		if (!active) return;
+		let right;
+		if (positionDirty) {
+			positionDirty = false;
+			const button = buttons.find(node => node.childElementCount) || buttons[buttons.length - 1];
+			if (button) right = parseInt(window.getComputedStyle(button).right) + button.clientWidth + 15;
 		}
-		if (leftestButton.childElementCount != 0) {
-			break;
-		}
-	}
-	const right = parseInt(window.getComputedStyle(leftestButton).right) + leftestButton.clientWidth + 15;
-	document.querySelector('#rnp-time-indicator').style.right = right + 'px';
-}
-
-const init = () => {
-	if (document.body.classList.contains('material-you-theme') || ~~loadedPlugins.MaterialYouTheme || ~~loadedPlugins['ark-theme']) {
-		return;
-	}
-
-	window.timeIndicator = getSetting('time-indicator', 'remain');
-	waitForElement('#main-player', (dom) => {
-		injectHTML('div', `
-			<span id="rnp-time-passed">0:00</span>
-			/
-			<span id="rnp-time-rest">0:00</span>
-		`, dom, (dom) => {
-			dom.id = 'rnp-time-indicator';
-			dom.style = 'opacity: 0; pointer-events: none;';
-		});
-		document.querySelector('#rnp-time-rest').addEventListener('click', () => {
-			if ((window.rnpTimeIndicator ?? 'remain') == 'remain') {
-				window.rnpTimeIndicator = 'total';
-			} else {
-				window.rnpTimeIndicator = 'remain';
+		if (totalDirty) {
+			totalDirty = false;
+			const value = all?.textContent.trim();
+			if (value && value !== totalText) {
+				totalText = value;
+				totalSeconds = timeToSeconds(value);
 			}
-			setSetting('time-indicator', window.rnpTimeIndicator);
-			updateTimeIndicator();
-			updateTimeIndicatorPosition();
-		});
-
-		new MutationObserver(() => {
-			updateTimeIndicator();
-		}).observe(document.querySelector('time.now'), { childList: true });
-		new MutationObserver(() => {
-			updateTimeIndicatorPosition();
-		}).observe(document.querySelector('#main-player .brt'), { childList: true });
-		
-		new MutationObserver(() => {
-			updateTimeIndicatorPosition();
-		}).observe(document.querySelector('#main-player .speed'), { childList: true });
+		}
+		if (Number.isFinite(right) && indicator.style.right !== right + 'px') indicator.style.right = right + 'px';
+		const elapsed = timeToSeconds(now?.textContent.trim() || '0');
+		if (!Number.isFinite(elapsed) || !Number.isFinite(totalSeconds)) return;
+		const leftText = secondsToTime(elapsed);
+		const rightText = window.rnpTimeIndicator === 'remain'
+			? '-' + secondsToTime(totalSeconds - elapsed) : secondsToTime(totalSeconds);
+		if (passed.textContent !== leftText) passed.textContent = leftText;
+		if (rest.textContent !== rightText) rest.textContent = rightText;
+	};
+	const toggle = () => {
+		window.rnpTimeIndicator = window.rnpTimeIndicator === 'remain' ? 'total' : 'remain';
+		setSetting('time-indicator', window.rnpTimeIndicator);
+		schedule();
+	};
+	const timeObserver = new MutationObserver(records => {
+		if (records.some(({ target }) => all?.contains(target))) totalDirty = true;
+		schedule();
 	});
-};
+	const resize = new ResizeObserver(reposition);
+	const buttonObserver = new MutationObserver(reposition);
+	const bind = () => {
+		if (!active) return;
+		timeObserver.disconnect();
+		resize.disconnect();
+		buttonObserver.disconnect();
+		now = player.querySelector('time.now');
+		all = player.querySelector('time.all');
+		for (const node of [now, all]) {
+			if (node) timeObserver.observe(node, { childList: true, subtree: true, characterData: true });
+		}
+		buttons = ['.brt', '.speed', '.audioEffect', '.spk'].map(s => player.querySelector(s)).filter(Boolean);
+		for (const node of buttons) {
+			resize.observe(node);
+			buttonObserver.observe(node, { childList: true });
+		}
+		totalDirty = true;
+		reposition();
+	};
+	const structure = new MutationObserver(records => {
+		if (records.some(({ addedNodes, removedNodes }) => [...addedNodes, ...removedNodes].some(node =>
+			node.nodeType === 1 && (node.matches('time, .brt, .speed, .audioEffect, .spk') ||
+				node.querySelector('time, .brt, .speed, .audioEffect, .spk'))))) bind();
+	});
+	const update = () => {
+		const classes = document.body.classList;
+		const enabled = classes.contains('refined-control-bar') && classes.contains('mq-playing') && !classes.contains('material-you-theme');
+		if (enabled === active) return;
+		active = enabled;
+		if (active) {
+			structure.observe(player, { childList: true, subtree: true });
+			bind();
+		} else {
+			structure.disconnect();
+			timeObserver.disconnect();
+			buttonObserver.disconnect();
+			resize.disconnect();
+		}
+	};
+	const mode = new MutationObserver(update);
+	mode.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+	rest.addEventListener('click', toggle);
+	window.addEventListener('resize', reposition);
+	update();
+	return () => {
+		cancelAnimationFrame(frame);
+		for (const observer of [timeObserver, resize, buttonObserver, structure, mode]) observer.disconnect();
+		window.removeEventListener('resize', reposition);
+		rest.removeEventListener('click', toggle);
+		indicator.remove();
+	};
+}
 
+let dispose;
+function init() {
+	if (dispose || document.body.classList.contains('material-you-theme') || ~~loadedPlugins.MaterialYouTheme || ~~loadedPlugins['ark-theme']) return;
+	const cancel = watchElement('#main-player', mountIndicator, {
+		intact: player => !!player.querySelector('#rnp-time-indicator')
+	});
+	dispose = () => {
+		cancel();
+		dispose = null;
+	};
+}
+window.addEventListener('pagehide', () => dispose?.());
+window.addEventListener('pageshow', init);
 init();

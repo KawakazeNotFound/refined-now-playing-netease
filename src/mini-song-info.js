@@ -1,56 +1,50 @@
 import './mini-song-info.scss';
+import { watchCover } from './utils.js';
 
-const useState = React.useState;
-const useEffect = React.useEffect;
-const useRef = React.useRef;
+const { useState, useEffect } = React;
 
-export function MiniSongInfo(props) {
-	const [title, setTitle] = useState('');
-	const [artist, setArtist] = useState('');
+export function MiniSongInfo({ image, infContainer }) {
+	const [{ title, artist }, setInfo] = useState({ title: '', artist: '' });
 	const [album, setAlbum] = useState('');
-
-	const image = props.image;
+	useEffect(() => watchCover(image, src => setAlbum(src)), [image]);
 
 	useEffect(() => {
-		const observer = new MutationObserver(() => {
-			if (image.src === album) return;
-			if (image.complete) {
-				setAlbum(image.src);
+		let raf = null, previousTitle, previousArtist;
+		const update = () => {
+			raf = null;
+			const title = infContainer.querySelector('.title .name')?.textContent.trim() ?? '';
+			const artists = infContainer.querySelectorAll('.info .playfrom > li:first-child a');
+			const artist = Array.from(artists, node => node.textContent.trim()).join(' / ');
+			if (title === previousTitle && artist === previousArtist) return;
+			previousTitle = title;
+			previousArtist = artist;
+			setInfo({ title, artist });
+		};
+		const schedule = () => {
+			if (raf === null) raf = requestAnimationFrame(update);
+		};
+		const content = new MutationObserver(schedule);
+		const bind = () => {
+			content.disconnect();
+			for (const node of infContainer.querySelectorAll('.title, .info')) {
+				content.observe(node, { childList: true, subtree: true, characterData: true });
 			}
-		});
-		observer.observe(image, { attributes: true, attributeFilter: ['src'] });
-		const onload = () => {
-			setAlbum(image.src);
+			schedule();
 		};
-		image.addEventListener('load', onload);
+		const structure = new MutationObserver(bind);
+		structure.observe(infContainer, { childList: true });
+		bind();
 		return () => {
-			observer.disconnect();
-			image.removeEventListener('load', onload);
-		}
-	}, [image]);
-
-	const infContainer = props.infContainer;
-	useEffect(() => {
-		const onObverse = () => {
-			const title = infContainer.querySelector('.title .name').textContent.trim();
-			const artist = Array.from(infContainer.querySelectorAll('.info .playfrom > li:first-child a')).map(a => a.textContent.trim()).join(' / ');
-			setTitle(title);
-			setArtist(artist);
+			cancelAnimationFrame(raf);
+			content.disconnect();
+			structure.disconnect();
 		};
-		onObverse();
-		const observer = new MutationObserver(() => {
-			onObverse();
-		});
-		observer.observe(infContainer, { childList: true, subtree: true });
-		return () => {
-			observer.disconnect();
-		}
-	} , [infContainer]);
+	}, [infContainer]);
 
 	return (
 		<>
 			<div className="album">
-				<img src={album} alt="" />
+				{album && <img src={album} alt="" />}
 			</div>
 			<div className="info">
 				<div className="title">{title}</div>

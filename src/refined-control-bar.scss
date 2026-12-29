@@ -9,7 +9,7 @@ body:not(.material-you-theme).refined-control-bar.mq-playing {
 	--bottombar-height: 90px !important;
 
 	#main-player > *:not(.brt):not(.speed),
-	#main-player > *:not(.brt):not(.speed) *
+	#main-player > *:not(.brt):not(.speed) *,
 	#main-player > .brt > span,
 	#main-player > .speed > span,
 	header .m-leftbox .m-topbox,
@@ -147,12 +147,12 @@ body:not(.material-you-theme).refined-control-bar.mq-playing {
 		color: var(--md-accent-color-secondary);
 		opacity: .5 !important;
 		pointer-events: unset !important;
-		#time-passed {
+		#rnp-time-passed {
 			display: inline-block;
 			width: 35px;
 			text-align: right;
 		}
-		#time-rest {
+		#rnp-time-rest {
 			display: inline-block;
 			width: 35px;
 			text-align: left;
@@ -173,7 +173,7 @@ body:not(.material-you-theme).refined-control-bar.mq-playing {
 			height: 36px;
 			max-height: unset;
 			border-radius: 100px;
-			transition: all 0.25s ease;
+			transition: background-color .25s ease, opacity .25s ease, transform .25s ease;
 			display: flex;
 			align-items: center;
 			justify-content: center;
@@ -288,7 +288,7 @@ body:not(.material-you-theme).refined-control-bar.mq-playing {
 			width: 36px;
 			height: 36px;
 			border-radius: 100px;
-			transition: all 0.25s ease;
+			transition: background-color .25s ease, opacity .25s ease, transform .25s ease;
 			display: flex;
 			align-items: center;
 			justify-content: center;
@@ -429,7 +429,7 @@ body:not(.material-you-theme).refined-control-bar.mq-playing {
 				top: 5px;
 				right: 5px;
 				left: unset;
-				transition: all .2s ease;
+				transition: transform .2s ease, background-color .2s ease;
 				background-color: rgba(var(--md-accent-color-bg-rgb), 0.5);
 				svg {
 					fill: rgba(var(--md-accent-color-secondary-rgb), 0.6);
@@ -438,7 +438,7 @@ body:not(.material-you-theme).refined-control-bar.mq-playing {
 					top: 0;
 					stroke-width: 1px;
 					stroke: rgba(var(--md-accent-color-rgb), 0.6);
-					transition: all .2s ease;
+					transition: fill .2s ease, stroke .2s ease;
 				}
 				&:hover {
 					transform: scale(1.1);
@@ -477,7 +477,7 @@ body:not(.material-you-theme).refined-control-bar.mq-playing {
 		}
 		.icn:not(.icn-loved):not(.icn-praised){
 			opacity: .8;
-			transition: all .2s ease;
+			transition: opacity .2s ease;
 			&:hover{
 				opacity: 1;
 			}
@@ -499,7 +499,7 @@ body:not(.material-you-theme).refined-control-bar.mq-playing {
 		height: 120px;
 		//@include mixed-background-color-important(var(--md-accent-color-bg-rgb), var(--md-accent-color-rgb), 0.1);
 		display: block !important;
-		transition: all .2s ease-out;
+		transition: transform .2s ease-out, opacity .2s ease-out, background-color .2s ease-out;
 		transform-origin: bottom;
 		opacity: 1;
 		box-shadow: none !important;

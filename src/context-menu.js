@@ -1,109 +1,69 @@
 import './context-menu.scss';
 
-const useEffect = React.useEffect;
-const useLayoutEffect = React.useLayoutEffect;
-const useCallback = React.useCallback;
-const useState = React.useState;
-const useRef = React.useRef;
+const { useLayoutEffect, useCallback, useRef } = React;
+let activeMenu = null;
 
-function ContextMenu(props) {
-	// props:
-	// items: [{html: '', label: '', callback: () => {}}, ...] // label or html is required, if both are provided, html will be used
-	// x: number
-	// y: number
+function ContextMenu({ x, y, items, dispose }) {
 	const menuRef = useRef(null);
-	const [position, setPosition] = useState({x: props.x ?? 0, y: props.y ?? 0});
+	const closing = useRef(false);
+	const closeMenu = useCallback(() => {
+		if (closing.current || !menuRef.current) return;
+		closing.current = true;
+		const fade = menuRef.current.animate([{ opacity: 1 }, { opacity: 0 }], {
+			duration: 150, easing: 'ease-out', fill: 'forwards'
+		});
+		fade.onfinish = fade.oncancel = dispose;
+	}, [dispose]);
 
 	useLayoutEffect(() => {
 		const menu = menuRef.current;
-		const {x, y} = position;
-		const {width, height} = menu.getBoundingClientRect();
-		const {innerWidth, innerHeight} = window;
-		
-		menu.style.left = '';
-		menu.style.right = '';
-		menu.style.top = '';
-		menu.style.bottom = '';
-
-		let anchor = '';
-
-		if (x + width > innerWidth) {
-			menu.style.right = `${innerWidth - x}px`;
-			anchor += 'right';
-		} else {
-			menu.style.left = `${x}px`;
-			anchor += 'left';
-		}
-		anchor += ' ';
-		if (y + height > innerHeight) {
-			menu.style.bottom = `${innerHeight - y}px`;
-			anchor += 'bottom';
-		} else {
-			menu.style.top = `${y}px`;
-			anchor += 'top';
-		}
-		menu.style.transformOrigin = anchor;
-		menu.animate([
-			{width: '0px', height: '0px', opacity: 0.3},
-			{width: `${width}px`, height: `${height}px`, opacity: 1}
-		], {
-			duration: 150,
-			easing: 'cubic-bezier(0.4, 0, 0, 1)',
-			fill: 'forwards'
-		});
-	}, [position]);
-
-	const closeMenu = useCallback(() => {
-		menuRef.current.animate([
-			{opacity: 1},
-			{opacity: 0}
-		], {
-			duration: 150,
-			easing: 'ease-out',
-			fill: 'forwards'
-		}).onfinish = () => {
-			ReactDOM.unmountComponentAtNode(menuRef.current);
-			menuRef.current.remove();
-			props.parent.remove();
-		}
-	}, []);
-
-	useEffect(() => {
-		menuRef.current.focus();
-		menuRef.current.addEventListener('blur', closeMenu);
+		const { width, height } = menu.getBoundingClientRect();
+		const { innerWidth, innerHeight } = window;
+		const right = x + width > innerWidth;
+		const bottom = y + height > innerHeight;
+		menu.style[right ? 'right' : 'left'] = (right ? innerWidth - x : x) + 'px';
+		menu.style[bottom ? 'bottom' : 'top'] = (bottom ? innerHeight - y : y) + 'px';
+		const start = [bottom, !right, !bottom, right].map(side => side ? '100%' : '0');
+		const opening = menu.animate([
+			{ clipPath: 'inset(' + start.join(' ') + ' round 10px)', opacity: 0.3 },
+			{ clipPath: 'inset(0 0 0 0 round 10px)', opacity: 1 }
+		], { duration: 150, easing: 'cubic-bezier(0.4, 0, 0, 1)' });
+		menu.focus();
+		menu.addEventListener('blur', closeMenu);
 		return () => {
-			menuRef.current.removeEventListener('blur', closeMenu);
-		}
-	}, []);
+			menu.removeEventListener('blur', closeMenu);
+			opening.cancel();
+		};
+	}, [x, y, closeMenu]);
 
-
-	return ( 
+	return (
 		<div className="rnp-context-menu" tabIndex={0} ref={menuRef}>
-			{props.items.map((item, index) => (
-				item.divider ?
-				<div className="rnp-context-menu-devider" key={index} />
-				:
-				<div 
-					key={index}
-					className="rnp-context-menu-item"
-					onClick={
-						() => {
-							if (item.callback) {
-								item.callback();
-							}
-							closeMenu();
-						}
-					}
-				>
-					{item.html ? <div dangerouslySetInnerHTML={{__html: item.html}} /> : item.label}
+			{items.map((item, index) => item.divider ?
+				<div className="rnp-context-menu-devider" key={index} /> :
+				<div className="rnp-context-menu-item" key={index} onClick={() => {
+					if (closing.current) return;
+					item.callback?.();
+					closeMenu();
+				}}>
+					{item.html ? <div dangerouslySetInnerHTML={{ __html: item.html }} /> : item.label}
 				</div>
-			))}
+			)}
 		</div>
-	)
+	);
 }
 
-export function showContextMenu(x, y, items) {
+export function showContextMenu(x = 0, y = 0, items) {
+	activeMenu?.();
 	const div = document.createElement('div');
 	document.body.appendChild(div);
-	ReactDOM.render(<ContextMenu items={items} x={x} y={y} parent={div} />, div);
+	let disposed = false;
+	const dispose = () => {
+		if (disposed) return;
+		disposed = true;
+		if (activeMenu === dispose) activeMenu = null;
+		ReactDOM.unmountComponentAtNode(div);
+		div.remove();
+	};
+	activeMenu = dispose;
+	ReactDOM.render(<ContextMenu items={items} x={x} y={y} dispose={dispose} />, div);
 }
