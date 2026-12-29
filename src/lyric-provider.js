@@ -5,7 +5,7 @@ import { cyrb53 } from './utils.js';
 function snapshot(raw, songID) {
 	const lyrics = typeof raw === 'string' ? { lrc: { lyric: raw }, source: { name: '本地' } } : raw;
 	return {
-		id: songID,
+		id: normalizeSongId(songID) ?? songID,
 		original: (lyrics.lrc?.lyric ?? '').replace(/\u3000/g, ' '),
 		translation: lyrics.ytlrc?.lyric ?? lyrics.ttlrc?.lyric ?? lyrics.tlyric?.lyric ?? '',
 		roma: lyrics.yromalrc?.lyric ?? lyrics.romalrc?.lyric ?? '',
@@ -57,13 +57,30 @@ let pending = null;
 
 function playingId() {
 	try {
-		return betterncm.ncm.getPlaying()?.id;
+		return betterncm.ncm.getPlaying?.()?.id ?? betterncm.ncm.getPlayingSong?.()?.data?.id;
 	} catch {
 		return undefined;
 	}
 }
 
-const sameSong = (a, b) => String(a) === String(b);
+function normalizeSongId(id) {
+	if (id == null) return null;
+	const text = String(id).trim();
+	if (!text) return null;
+	const sep = text.indexOf('_');
+	const normalized = sep === -1 ? text : text.slice(0, sep);
+	return normalized || null;
+}
+
+function hasPlayToken(id) {
+	return id != null && String(id).includes('_');
+}
+
+const sameSong = (a, b) => {
+	const na = normalizeSongId(a);
+	const nb = normalizeSongId(b);
+	return na !== null && nb !== null && na === nb;
+};
 const playback = { songId: playingId(), session: 0, ms: null, duration: 0 };
 // Load can precede the host updating getPlaying(). Ignore the old host ID
 // until that snapshot catches up, including late responses for the old song.
@@ -98,7 +115,13 @@ function invalidate() {
 }
 
 function changeSong(id) {
-	if (id == null || sameSong(playback.songId, id)) return false;
+	if (id == null) return false;
+	if (sameSong(playback.songId, id)) {
+		if (hasPlayToken(id) && !hasPlayToken(playback.songId)) {
+			playback.songId = id;
+		}
+		return false;
+	}
 	invalidate();
 	Object.assign(playback, { songId: id, ms: null, duration: 0, session: playback.session + 1 });
 	publish([]);
@@ -119,7 +142,13 @@ export function playbackTime() {
 // Capture native events even between page mounts. Never query the host on
 // every progress tick when the player and cached song already agree.
 function acceptPlayer(id) {
-	if (id == null || sameSong(id, playback.songId)) return true;
+	if (id == null) return true;
+	if (sameSong(id, playback.songId)) {
+		if (hasPlayToken(id) && !hasPlayToken(playback.songId)) {
+			playback.songId = id;
+		}
+		return true;
+	}
 	const current = playingId();
 	if (sameSong(id, laggingHostId)) return false;
 	if (current != null && !sameSong(current, id)) return false;
@@ -130,12 +159,18 @@ let loadedSession;
 const nativeEvents = {
 	Load(id, info) {
 		const host = playingId();
-		const next = id ?? info?.id ?? host;
+		const next = id ?? info?.songId ?? info?.id ?? host;
 		laggingHostId = sameSong(next, host) ? undefined : host;
-		if (!changeSong(next) && loadedSession === playback.session) {
-			// A reload of the same song starts a new clock but may reuse the lyrics.
-			invalidate();
-			playback.session++;
+		const changed = changeSong(next);
+		if (!changed) {
+			if (next != null && sameSong(playback.songId, next) && (hasPlayToken(next) || !hasPlayToken(playback.songId))) {
+				playback.songId = next;
+			}
+			if (loadedSession === playback.session) {
+				// A reload of the same song starts a new clock but may reuse the lyrics.
+				invalidate();
+				playback.session++;
+			}
 		}
 		loadedSession = playback.session;
 		playback.ms = null;
@@ -172,10 +207,18 @@ window.addEventListener('pagehide', () => {
 });
 
 function processLyrics(raw, songID) {
-	const current = currentSongId();
-	const id = songID ?? current;
-	if (current != null && !sameSong(id, current)) return;
-	const changed = changeSong(id);
+	const current = currentSongId() ?? playingId();
+	const targetId = current ?? (songID != null && typeof songID !== 'object' ? songID : playback.songId);
+	let changed = false;
+	if (targetId != null) {
+		if (playback.songId == null) {
+			playback.songId = targetId;
+		} else if (!sameSong(targetId, playback.songId)) {
+			changed = changeSong(targetId);
+		} else if (hasPlayToken(targetId) && !hasPlayToken(playback.songId)) {
+			playback.songId = targetId;
+		}
+	}
 	if (!raw || raw.data === -400) {
 		if (!changed) {
 			invalidate();
@@ -183,13 +226,13 @@ function processLyrics(raw, songID) {
 		}
 		return;
 	}
-	const next = snapshot(raw, id);
+	const next = snapshot(raw, targetId);
 	if (latest && Object.keys(next).every(key => next[key] === latest[key])) return;
 	invalidate();
 	const job = version;
 	const session = playback.session;
 	const valid = () => job === version && session === playback.session &&
-		sameSong(id, playback.songId) && sameSong(id, currentSongId());
+		(targetId == null || currentSongId() == null || sameSong(targetId, currentSongId()));
 	latest = next;
 	pending = setTimeout(() => {
 		pending = null;
